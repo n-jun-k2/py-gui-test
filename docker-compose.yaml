@@ -1,0 +1,85 @@
+services:
+  web:
+    build:
+      context: .
+    working_dir: /project
+    ports:
+      - "${APP_PORT}:${APP_PORT}"
+    tty: true
+    depends_on:
+      - postgres
+      - minio
+    volumes:
+      - ./project:/project
+    secrets:
+      - postgres_password
+      - minio_root_user
+      - minio_root_password
+    env_file:
+      - .env
+
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    environment:
+      MINIO_BUCKET: ${MINIO_BUCKET}
+      MINIO_HOST: ${MINIO_HOST}
+      MINIO_PORT: ${MINIO_PORT}
+    entrypoint: >
+      /bin/sh -c "
+      MINIO_USER=$$(cat /run/secrets/minio_root_user);
+      MINIO_PASS=$$(cat /run/secrets/minio_root_password);
+      until (/usr/bin/mc alias set local http://$$MINIO_HOST:$$MINIO_PORT $$MINIO_USER $$MINIO_PASS) do
+        echo 'waiting for minio...' && sleep 2;
+      done;
+      /usr/bin/mc mb -p local/$$MINIO_BUCKET || true;
+      /usr/bin/mc anonymous set private local/$$MINIO_BUCKET || true;
+      exit 0;
+      "
+
+secrets:
+  minio_root_user:
+    file: ./secrets/minio_root_user.txt
+  minio_root_password:
+    file: ./secrets/minio_root_password.txt
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+
+volumes:
+  minio_data:
+  postgres_data:
